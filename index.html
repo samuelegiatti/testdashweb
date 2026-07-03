@@ -1,0 +1,586 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dashboard Meteo Pro — Nowcasting</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body, html {
+            width: 100%; height: 100%;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #0c111d; color: #fff;
+            display: flex; flex-direction: column; overflow: hidden;
+        }
+
+        /* Barra Unificata Superiore */
+        .top-navbar {
+            background-color: #111827; padding: 8px 15px;
+            display: flex; justify-content: space-between; align-items: center;
+            border-bottom: 2px solid #1f2937; gap: 15px; flex-wrap: wrap;
+            z-index: 20;
+        }
+
+        .station-group { display: flex; gap: 12px; flex-wrap: wrap; }
+        .station-box {
+            display: flex; align-items: center; gap: 8px; background: #1f2937;
+            padding: 5px 12px; border-radius: 6px; border: 1px solid #374151; font-size: 0.85rem;
+            transition: border-color 0.3s ease, background-color 0.3s ease;
+        }
+        .station-box.alert-warn { border-color: #f59e0b; background: #3f2d0d; }
+        .station-box.alert-crit { border-color: #ef4444; background: #3f1414; }
+        .station-box.stale { opacity: 0.55; }
+        .station-name { font-weight: bold; color: #38bdf8; }
+        .station-data { color: #e5e7eb; font-family: monospace; }
+        .station-updated { color: #6b7280; font-size: 0.7rem; font-family: monospace; }
+
+        .control-group-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+        .control-item { display: flex; align-items: center; gap: 6px; font-size: 0.85rem; }
+        .control-item select {
+            padding: 5px 10px; background-color: #374151; color: white;
+            border: 1px solid #4b5563; border-radius: 4px; cursor: pointer; font-size: 0.85rem;
+        }
+
+        .btn {
+            background-color: #38bdf8; color: #0c111d; border: none;
+            padding: 6px 12px; border-radius: 4px; font-weight: bold;
+            font-size: 0.85rem; cursor: pointer; transition: all 0.2s ease;
+        }
+        .btn:hover { background-color: #7dd3fc; }
+        .btn.secondary { background-color: #374151; color: #e5e7eb; }
+        .btn.secondary:hover { background-color: #4b5563; }
+        .btn.warn { background-color: #f59e0b; color: #0c111d; }
+        .btn.warn:hover { background-color: #fbbf24; }
+
+        .font-scale-controls { display: flex; gap: 2px; align-items: center; }
+        .font-scale-controls button {
+            background: #374151; color: white; border: none; width: 22px; height: 22px;
+            border-radius: 3px; cursor: pointer; font-size: 0.8rem; font-weight: bold;
+        }
+        .font-scale-controls button:hover { background: #4b5563; }
+
+        /* Contenitore Dashboard */
+        .dashboard {
+            flex-grow: 1; display: grid; gap: 10px; padding: 10px;
+            width: 100vw; height: calc(100vh - 60px);
+            grid-template-columns: repeat(4, 1fr);
+            grid-auto-rows: minmax(130px, 1fr);
+            overflow-y: auto;
+        }
+
+        .quadrante {
+            background-color: #111827; border: 2px solid #374151; border-radius: 8px;
+            display: flex; flex-direction: column; overflow: hidden; transition: all 0.3s ease;
+        }
+        .quadrante:fullscreen { border-radius: 0; }
+        .quadrante:fullscreen .iframe-container { height: calc(100% - 34px); }
+
+        @media (min-width: 1101px) {
+            .quadrante.grande { grid-column: span 2; grid-row: span 2; border-color: #38bdf8; }
+            .quadrante.piccolo { grid-column: span 1; grid-row: span 1; }
+        }
+        @media (max-width: 1100px) {
+            .quadrante.grande { grid-column: 1 / -1; grid-row: span 3; border-color: #38bdf8; }
+            .quadrante.piccolo { grid-column: span 2; grid-row: span 2; }
+        }
+
+        .quadrante-header {
+            background-color: #1f2937; padding: 5px 8px;
+            display: flex; justify-content: space-between; align-items: center;
+            border-bottom: 1px solid #374151; gap: 6px; flex-wrap: nowrap;
+        }
+        .quadrante-title { font-size: 0.78rem; font-weight: bold; color: #9ca3af; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .header-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+
+        .zoom-controls { display: flex; gap: 2px; }
+        .action-btn, .zoom-btn {
+            background: #4b5563; color: white; border: none;
+            padding: 2px 6px; font-size: 0.72rem; border-radius: 3px; cursor: pointer;
+            font-weight: bold; display: flex; align-items: center; justify-content: center;
+        }
+        .action-btn:hover, .zoom-btn:hover { background: #6b7280; }
+        .refresh-btn { background: #10b981; }
+        .refresh-btn:hover { background: #059669; }
+        .fullscreen-btn { background: #6366f1; }
+        .fullscreen-btn:hover { background: #818cf8; }
+
+        .site-select {
+            padding: 1px 4px; background-color: #111827; color: #fff;
+            border: 1px solid #4b5563; border-radius: 3px; font-size: 0.78rem; max-width: 170px;
+        }
+
+        .iframe-container {
+            flex-grow: 1; width: 100%; height: 100%; background-color: #000; overflow: hidden; position: relative;
+            display: flex; align-items: center; justify-content: center;
+        }
+
+        iframe {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%; border: none;
+            transform-origin: top left; transition: transform 0.2s ease;
+        }
+
+        /* Pannello impostazioni */
+        .settings-overlay {
+            display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.6); z-index: 100;
+            align-items: center; justify-content: center;
+        }
+        .settings-overlay.open { display: flex; }
+        .settings-panel {
+            background: #111827; border: 1px solid #374151; border-radius: 8px; padding: 20px;
+            width: min(480px, 90vw); max-height: 85vh; overflow-y: auto;
+        }
+        .settings-panel h2 { font-size: 1rem; margin-bottom: 14px; color: #38bdf8; }
+        .settings-field { margin-bottom: 14px; }
+        .settings-field label { display: block; font-size: 0.8rem; color: #9ca3af; margin-bottom: 4px; }
+        .settings-field input {
+            width: 100%; padding: 7px 10px; background: #1f2937; border: 1px solid #374151;
+            border-radius: 4px; color: #fff; font-size: 0.85rem;
+        }
+        .settings-hint { font-size: 0.72rem; color: #6b7280; margin-top: 4px; line-height: 1.4; }
+        .settings-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 18px; }
+    </style>
+</head>
+<body>
+
+    <div class="top-navbar">
+        <div class="station-group" id="stationGroup"></div>
+
+        <div class="control-group-bar">
+            <div class="control-item">
+                <label for="grandiSelect">Grandi:</label>
+                <select id="grandiSelect" onchange="rigeneraDashboard()">
+                    <option value="1">1</option>
+                    <option value="2" selected>2</option>
+                    <option value="3">3</option>
+                </select>
+            </div>
+            <div class="control-item">
+                <label for="piccoleSelect">Piccole:</label>
+                <select id="piccoleSelect" onchange="rigeneraDashboard()">
+                    <option value="0">0</option>
+                    <option value="1">1</option>
+                    <option value="2">2</option>
+                    <option value="3">3</option>
+                    <option value="4" selected>4</option>
+                    <option value="8">8</option>
+                </select>
+            </div>
+
+            <div class="font-scale-controls" title="Dimensione testo interfaccia">
+                <button onclick="cambiaScalaTesto(-1)">A-</button>
+                <button onclick="cambiaScalaTesto(1)">A+</button>
+            </div>
+
+            <button class="btn secondary" onclick="refreshTutti()">🔄 Aggiorna tutto</button>
+            <button class="btn" id="mLogixBtn" onclick="copiaMeteologixAppunti()">📋 Meteologix link rapido</button>
+            <button class="btn secondary" onclick="apriImpostazioni()">⚙️ Impostazioni</button>
+        </div>
+    </div>
+
+    <div id="dashboard" class="dashboard"></div>
+
+    <div class="settings-overlay" id="settingsOverlay">
+        <div class="settings-panel">
+            <h2>⚙️ Impostazioni dashboard</h2>
+
+            <div class="settings-field">
+                <label for="apiKeyInput">Chiave API Weather Underground (PWS)</label>
+                <input type="password" id="apiKeyInput" placeholder="Incolla qui la tua API key">
+                <div class="settings-hint">
+                    Salvata solo nel localStorage di questo browser, non nel codice sorgente del file.
+                    Per un utilizzo davvero sicuro (es. se condividi questo file o lo pubblichi online),
+                    la richiesta andrebbe fatta passare da un piccolo backend/proxy che tiene la chiave
+                    lato server: qui su richiesta posso aiutarti a impostarlo.
+                </div>
+            </div>
+
+            <div class="settings-field">
+                <label for="stazioniInput">ID stazioni PWS (separati da virgola)</label>
+                <input type="text" id="stazioniInput" placeholder="IVERCE5, IROBBI2">
+            </div>
+
+            <div class="settings-field">
+                <label for="sogliaVento">Soglia allerta vento (km/h) — giallo / rosso</label>
+                <input type="text" id="sogliaVento" placeholder="es. 40, 60">
+            </div>
+
+            <div class="settings-field">
+                <label for="sogliaPioggia">Soglia allerta pioggia cumulata (mm) — giallo / rosso</label>
+                <input type="text" id="sogliaPioggia" placeholder="es. 10, 30">
+            </div>
+
+            <div class="settings-field">
+                <label for="customSiteName">Aggiungi fonte personalizzata — nome</label>
+                <input type="text" id="customSiteName" placeholder="es. Radar personalizzato">
+            </div>
+            <div class="settings-field">
+                <label for="customSiteUrl">Aggiungi fonte personalizzata — URL</label>
+                <input type="text" id="customSiteUrl" placeholder="https://...">
+            </div>
+
+            <div class="settings-actions">
+                <button class="btn secondary" onclick="chiudiImpostazioni()">Annulla</button>
+                <button class="btn" onclick="salvaImpostazioni()">Salva</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // ============================================================
+        // IMPOSTAZIONI PERSISTENTI (localStorage)
+        // ============================================================
+        const STORAGE_KEY = "dashboardMeteoConfig_v2";
+
+        function caricaConfig() {
+            try {
+                const raw = localStorage.getItem(STORAGE_KEY);
+                if (raw) return JSON.parse(raw);
+            } catch (e) { console.warn("Config non leggibile, reset ai default.", e); }
+            return {
+                apiKey: "",
+                stazioni: ["IVERCE5", "IROBBI2"],
+                sogliaVento: [40, 60],
+                sogliaPioggia: [10, 30],
+                customSites: [],
+                numGrandi: 2,
+                numPiccole: 4,
+                quadrantUrls: {},
+                fontScale: 1
+            };
+        }
+
+        function salvaConfig() {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
+        }
+
+        let config = caricaConfig();
+
+        // ============================================================
+        // FONTI METEO DISPONIBILI
+        // ============================================================
+        const sitiMeteoBase = [
+            { nome: "- Seleziona Contenuto -", url: "about:blank" },
+            { nome: "RADAR - ARPA Lombardia WebGIS", url: "/arpa/gisINM/common/webgis_central.php?TYPE=guest" },
+            { nome: "MeteoNetwork Livemap", url: "https://www.meteonetwork.it/rete/livemap" },
+            { nome: "Blitzortung (Mappa Fulmini)", url: "https://map.blitzortung.org/#7/45.5/8.5" },
+            { nome: "SAT - Windy Live Sat", url: "https://embed.windy.com/embed2.html?lat=45.324&lon=8.416&zoom=6&level=surface&overlay=satellite&product=satellite" },
+            { nome: "Windy (Mappa Vento/Pioggia)", url: "https://embed.windy.com/embed2.html?lat=45.324&lon=8.416&zoom=7&level=surface&overlay=rain&product=ecmwf" },
+            { nome: "RADAR - DPC Pioggia (SRI)", url: "https://radar.protezionecivile.it/?productType=SRI" },
+            { nome: "RADAR - DPC Grandine (VMI)", url: "https://radar.protezionecivile.it/?productType=VMI" },
+            { nome: "RADAR - RainViewer Live Map", url: "https://www.rainviewer.com/map.html?loc=45.0634,9.4777,6&oC=true&oCS=1&c=9&o=83&lm=1&layer=radar&sm=1&sn=1&ts=2" },
+            { nome: "SAT - Centro Meteo Lombardo", url: "http://www.centrometeolombardo.com/sat/" },
+            { nome: "ARPA Piemonte (Meteo3R)", url: "https://www.meteo3r.it/" }
+        ];
+
+        function sitiMeteoAttuali() {
+            const custom = config.customSites.map(s => ({ nome: `🔧 ${s.nome}`, url: s.url }));
+            return [...sitiMeteoBase, ...custom, { nome: "🔧 URL personalizzato...", url: "CUSTOM_PROMPT" }];
+        }
+
+        const defaultUrlsGrandi = [
+            "/arpa/gisINM/common/webgis_central.php?TYPE=guest",
+            "https://www.meteonetwork.it/rete/livemap"
+        ];
+
+        const defaultUrlsPiccole = [
+            "https://map.blitzortung.org/#7/45.5/8.5",
+            "https://embed.windy.com/embed2.html?lat=45.324&lon=8.416&zoom=6&level=surface&overlay=satellite&product=satellite",
+            "https://embed.windy.com/embed2.html?lat=45.324&lon=8.416&zoom=7&level=surface&overlay=rain&product=ecmwf",
+            "https://radar.protezionecivile.it/?productType=SRI"
+        ];
+
+        const livelliZoom = {};
+
+        // ============================================================
+        // COSTRUZIONE DASHBOARD
+        // ============================================================
+        function rigeneraDashboard(salvaState = true) {
+            const container = document.getElementById('dashboard');
+            const numGrandi = parseInt(document.getElementById('grandiSelect').value);
+            const numPiccole = parseInt(document.getElementById('piccoleSelect').value);
+
+            const vecchiUrl = {};
+            for (let i = 1; i <= 12; i++) {
+                const frame = document.getElementById(`iframe-q${i}`);
+                if (frame) vecchiUrl[i] = frame.getAttribute('data-original-src') || frame.src;
+            }
+
+            container.innerHTML = "";
+            let indexQuadrante = 1;
+
+            for (let i = 0; i < numGrandi; i++) {
+                let urlDef = vecchiUrl[indexQuadrante] || config.quadrantUrls[indexQuadrante] || defaultUrlsGrandi[i] || "about:blank";
+                creaNodoQuadrante(container, indexQuadrante, 'grande', urlDef);
+                indexQuadrante++;
+            }
+            for (let i = 0; i < numPiccole; i++) {
+                let urlDef = vecchiUrl[indexQuadrante] || config.quadrantUrls[indexQuadrante] || defaultUrlsPiccole[i] || "about:blank";
+                creaNodoQuadrante(container, indexQuadrante, 'piccolo', urlDef);
+                indexQuadrante++;
+            }
+
+            if (salvaState) {
+                config.numGrandi = numGrandi;
+                config.numPiccole = numPiccole;
+                salvaConfig();
+            }
+        }
+
+        function creaNodoQuadrante(container, id, classePriorita, urlIniziale) {
+            livelliZoom[id] = livelliZoom[id] || 1;
+
+            const div = document.createElement('div');
+            div.id = `q${id}`;
+            div.className = `quadrante ${classePriorita}`;
+
+            div.innerHTML = `
+                <div class="quadrante-header">
+                    <span class="quadrante-title" id="title-q${id}">Finestra ${id} [${classePriorita.toUpperCase()}]</span>
+                    <div class="header-actions">
+                        <button class="action-btn fullscreen-btn" onclick="toggleFullscreen(${id})" title="Schermo intero">⛶</button>
+                        <button class="action-btn refresh-btn" onclick="refreshIframe(${id})" title="Ricarica">🔄</button>
+                        <div class="zoom-controls">
+                            <button class="zoom-btn" onclick="gestisciZoom(${id}, 'in')">➕</button>
+                            <button class="zoom-btn" onclick="gestisciZoom(${id}, 'out')">➖</button>
+                            <button class="zoom-btn" onclick="gestisciZoom(${id}, 'reset')">⟲</button>
+                        </div>
+                        <select class="site-select" id="select-q${id}" onchange="onSiteSelectChange(${id}, this)">
+                            ${sitiMeteoAttuali().map(s => {
+                                let isSelected = (s.url === urlIniziale) || (urlIniziale.includes(s.url.split('?')[0]) && s.url !== "about:blank" && s.url !== "CUSTOM_PROMPT");
+                                return `<option value="${s.url}" ${isSelected ? 'selected' : ''}>${s.nome}</option>`;
+                            }).join('')}
+                        </select>
+                    </div>
+                </div>
+                <div class="iframe-container" id="container-q${id}"></div>
+            `;
+            container.appendChild(div);
+
+            caricaSito(id, urlIniziale);
+        }
+
+        function onSiteSelectChange(id, selectEl) {
+            if (selectEl.value === "CUSTOM_PROMPT") {
+                const url = prompt("Inserisci l'URL da caricare in questo quadrante:");
+                if (url) {
+                    caricaSito(id, url);
+                } else {
+                    // ripristina la selezione precedente
+                    const frame = document.getElementById(`iframe-q${id}`);
+                    selectEl.value = frame ? (frame.getAttribute('data-original-src') || "about:blank") : "about:blank";
+                }
+                return;
+            }
+            caricaSito(id, selectEl.value);
+        }
+
+        function caricaSito(idQuadrante, url) {
+            const containerBox = document.getElementById(`container-q${idQuadrante}`);
+            const titolo = document.getElementById(`title-q${idQuadrante}`);
+            gestisciZoom(idQuadrante, 'reset');
+
+            config.quadrantUrls[idQuadrante] = url;
+            salvaConfig();
+
+            titolo.innerText = `Finestra ${idQuadrante}`;
+            containerBox.innerHTML = `<iframe id="iframe-q${idQuadrante}" data-original-src="${url}" src="${url}"></iframe>`;
+        }
+
+        function refreshIframe(id) {
+            const select = document.getElementById(`select-q${id}`);
+            if (select && select.value !== "CUSTOM_PROMPT") caricaSito(id, select.value);
+        }
+
+        function refreshTutti() {
+            for (let i = 1; i <= 12; i++) {
+                if (document.getElementById(`q${i}`)) refreshIframe(i);
+            }
+        }
+
+        function toggleFullscreen(id) {
+            const el = document.getElementById(`q${id}`);
+            if (!el) return;
+            if (document.fullscreenElement) {
+                document.exitFullscreen();
+            } else {
+                el.requestFullscreen().catch(err => console.warn("Fullscreen non disponibile:", err));
+            }
+        }
+
+        function gestisciZoom(id, azione) {
+            const elemento = document.getElementById(`iframe-q${id}`);
+            if (!elemento) return;
+
+            if (azione === 'in') livelliZoom[id] += 0.1;
+            else if (azione === 'out') livelliZoom[id] -= 0.1;
+            else livelliZoom[id] = 1;
+
+            let scale = livelliZoom[id];
+            elemento.style.transform = `scale(${scale})`;
+
+            if (elemento.tagName === "IFRAME") {
+                elemento.style.width = `${100 / scale}%`;
+                elemento.style.height = `${100 / scale}%`;
+            }
+        }
+
+        // ============================================================
+        // SCALA TESTO INTERFACCIA
+        // ============================================================
+        function cambiaScalaTesto(direzione) {
+            config.fontScale = Math.min(1.4, Math.max(0.85, (config.fontScale || 1) + direzione * 0.1));
+            document.documentElement.style.fontSize = `${config.fontScale * 100}%`;
+            salvaConfig();
+        }
+
+        // ============================================================
+        // LINK RAPIDO METEOLOGIX
+        // ============================================================
+        function copiaMeteologixAppunti() {
+            let tempoMeteo = new Date();
+            tempoMeteo.setMinutes(tempoMeteo.getMinutes() - 15);
+            tempoMeteo.setMinutes(tempoMeteo.getMinutes() - (tempoMeteo.getMinutes() % 5));
+
+            let anno = tempoMeteo.getUTCFullYear();
+            let mese = String(tempoMeteo.getUTCMonth() + 1).padStart(2, '0');
+            let g = String(tempoMeteo.getUTCDate()).padStart(2, '0');
+            let ore = String(tempoMeteo.getUTCHours()).padStart(2, '0');
+            let minuti = String(tempoMeteo.getUTCMinutes()).padStart(2, '0');
+
+            let urlTarget = `https://meteologix.com/it/stormtracking/vercelli/radar-hd/${anno}${mese}${g}-${ore}${minuti}z.html`;
+
+            navigator.clipboard.writeText(urlTarget).then(() => {
+                const btn = document.getElementById('mLogixBtn');
+                btn.innerText = "✅ Link copiato!";
+                btn.style.backgroundColor = "#10b981";
+                setTimeout(() => {
+                    btn.innerText = "📋 Meteologix link rapido";
+                    btn.style.backgroundColor = "#38bdf8";
+                }, 2000);
+            });
+        }
+
+        // ============================================================
+        // DATI STAZIONI PWS (Weather Underground)
+        // ============================================================
+        function renderStationBoxes() {
+            const group = document.getElementById('stationGroup');
+            group.innerHTML = config.stazioni.map(staz => `
+                <div class="station-box" id="pws-${staz}">
+                    <span class="station-name">📍 ${staz}:</span>
+                    <span class="station-data" id="data-${staz}">In attesa di configurazione...</span>
+                    <span class="station-updated" id="updated-${staz}"></span>
+                </div>
+            `).join('');
+        }
+
+        function valutaAllerta(box, wind, rain) {
+            box.classList.remove('alert-warn', 'alert-crit');
+            const [vG, vR] = config.sogliaVento;
+            const [pG, pR] = config.sogliaPioggia;
+            if (wind >= vR || rain >= pR) box.classList.add('alert-crit');
+            else if (wind >= vG || rain >= pG) box.classList.add('alert-warn');
+        }
+
+        async function aggiornaDatiMeteo() {
+            if (!config.apiKey) {
+                config.stazioni.forEach(staz => {
+                    const el = document.getElementById(`data-${staz}`);
+                    if (el) el.innerText = "⚠️ API key non configurata (vedi ⚙️ Impostazioni)";
+                });
+                return;
+            }
+
+            for (let staz of config.stazioni) {
+                const url = `https://api.weather.com/v2/pws/observations/current?stationId=${staz}&format=json&units=m&apiKey=${config.apiKey}`;
+                const controller = new AbortController();
+                const timeoutId = setTimeout(() => controller.abort(), 6000);
+                try {
+                    const response = await fetch(url, { signal: controller.signal });
+                    clearTimeout(timeoutId);
+                    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+                    const data = await response.json();
+                    const box = document.getElementById(`pws-${staz}`);
+                    const dataEl = document.getElementById(`data-${staz}`);
+                    const updatedEl = document.getElementById(`updated-${staz}`);
+                    if (data && data.observations && data.observations.length > 0) {
+                        const obs = data.observations[0];
+                        const wind = obs.metric.windSpeed;
+                        const rain = obs.metric.precipTotal;
+                        dataEl.innerText = `${obs.metric.temp.toFixed(1)}°C | UR: ${obs.humidity}% | Vento: ${wind.toFixed(0)} km/h | Pioggia: ${rain.toFixed(1)} mm`;
+                        updatedEl.innerText = `agg. ${new Date().toLocaleTimeString('it-IT')}`;
+                        box.classList.remove('stale');
+                        valutaAllerta(box, wind, rain);
+                    } else {
+                        dataEl.innerText = "Nessuna osservazione disponibile";
+                        box.classList.add('stale');
+                    }
+                } catch (e) {
+                    const dataEl = document.getElementById(`data-${staz}`);
+                    const box = document.getElementById(`pws-${staz}`);
+                    if (dataEl) dataEl.innerText = e.name === "AbortError" ? "Timeout API PWS" : "Errore API PWS";
+                    if (box) box.classList.add('stale');
+                }
+            }
+        }
+
+        // ============================================================
+        // PANNELLO IMPOSTAZIONI
+        // ============================================================
+        function apriImpostazioni() {
+            document.getElementById('apiKeyInput').value = config.apiKey || "";
+            document.getElementById('stazioniInput').value = config.stazioni.join(', ');
+            document.getElementById('sogliaVento').value = config.sogliaVento.join(', ');
+            document.getElementById('sogliaPioggia').value = config.sogliaPioggia.join(', ');
+            document.getElementById('customSiteName').value = "";
+            document.getElementById('customSiteUrl').value = "";
+            document.getElementById('settingsOverlay').classList.add('open');
+        }
+
+        function chiudiImpostazioni() {
+            document.getElementById('settingsOverlay').classList.remove('open');
+        }
+
+        function salvaImpostazioni() {
+            config.apiKey = document.getElementById('apiKeyInput').value.trim();
+            config.stazioni = document.getElementById('stazioniInput').value.split(',').map(s => s.trim()).filter(Boolean);
+
+            const vento = document.getElementById('sogliaVento').value.split(',').map(n => parseFloat(n.trim()));
+            if (vento.length === 2 && !vento.some(isNaN)) config.sogliaVento = vento;
+
+            const pioggia = document.getElementById('sogliaPioggia').value.split(',').map(n => parseFloat(n.trim()));
+            if (pioggia.length === 2 && !pioggia.some(isNaN)) config.sogliaPioggia = pioggia;
+
+            const cName = document.getElementById('customSiteName').value.trim();
+            const cUrl = document.getElementById('customSiteUrl').value.trim();
+            if (cName && cUrl) config.customSites.push({ nome: cName, url: cUrl });
+
+            salvaConfig();
+            chiudiImpostazioni();
+            renderStationBoxes();
+            aggiornaDatiMeteo();
+            rigeneraDashboard(false); // rigenera le select dei quadranti per includere eventuali nuove fonti
+        }
+
+        // ============================================================
+        // AVVIO
+        // ============================================================
+        document.getElementById('grandiSelect').value = config.numGrandi;
+        document.getElementById('piccoleSelect').value = config.numPiccole;
+        if (config.fontScale && config.fontScale !== 1) {
+            document.documentElement.style.fontSize = `${config.fontScale * 100}%`;
+        }
+
+        renderStationBoxes();
+        rigeneraDashboard(false);
+        aggiornaDatiMeteo();
+        setInterval(aggiornaDatiMeteo, 300000);
+
+        if (!config.apiKey) {
+            setTimeout(() => {
+                console.info("Nessuna API key PWS configurata: apri ⚙️ Impostazioni per inserirla (non verrà salvata nel file, solo nel browser).");
+            }, 500);
+        }
+    </script>
+</body>
+</html>

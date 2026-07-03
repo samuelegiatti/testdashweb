@@ -103,6 +103,8 @@
         .refresh-btn:hover { background: #059669; }
         .fullscreen-btn { background: #6366f1; }
         .fullscreen-btn:hover { background: #818cf8; }
+        .external-btn { background: #14b8a6; }
+        .external-btn:hover { background: #2dd4bf; }
 
         .site-select {
             padding: 1px 4px; background-color: #111827; color: #fff;
@@ -337,6 +339,7 @@
                 <div class="quadrante-header">
                     <span class="quadrante-title" id="title-q${id}">Finestra ${id} [${classePriorita.toUpperCase()}]</span>
                     <div class="header-actions">
+                        <button class="action-btn external-btn" onclick="apriEsterno(${id})" title="Apri in una nuova scheda">↗</button>
                         <button class="action-btn fullscreen-btn" onclick="toggleFullscreen(${id})" title="Schermo intero">⛶</button>
                         <button class="action-btn refresh-btn" onclick="refreshIframe(${id})" title="Ricarica">🔄</button>
                         <div class="zoom-controls">
@@ -395,6 +398,13 @@
             for (let i = 1; i <= 12; i++) {
                 if (document.getElementById(`q${i}`)) refreshIframe(i);
             }
+        }
+
+        function apriEsterno(id) {
+            const select = document.getElementById(`select-q${id}`);
+            const url = select ? select.value : null;
+            if (!url || url === "about:blank" || url === "CUSTOM_PROMPT") return;
+            window.open(url, '_blank');
         }
 
         function toggleFullscreen(id) {
